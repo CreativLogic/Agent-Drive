@@ -1,0 +1,12 @@
+{
+  "name": "agent-drive",
+  "version": "1.0.0",
+  "description": "Persistent, cross-device memory for Claude Code, Codex and any MCP agent, stored in the cloud folder you already sync.",
+  "type": "module",
+  "license": "MIT",
+  "bin": { "agent-drive": "server/memory.mjs" },
+  "scripts": { "test": "node --test", "install-agents": "node install.mjs", "viewer": "node server/memory.mjs viewer" },
+  "engines": { "node": ">=18" },
+  "keywords": ["claude-code", "codex", "mcp", "memory", "agents", "google-drive", "claude-mem"],
+  "repository": { "type": "git", "url": "https://github.com/CreativLogic/Agent-Drive.git" }
+}

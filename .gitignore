@@ -1,0 +1,7 @@
+# Your memories never go into git
+data/*
+!data/.gitkeep
+node_modules/
+*.bak-*
+agent-drive-export-*.jsonl
+.DS_Store
