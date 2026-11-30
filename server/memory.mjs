@@ -6,7 +6,7 @@
 //   node memory.mjs mcp                          MCP stdio server (default)
 //   node memory.mjs hook <Event> --client <name> lifecycle hook (reads hook JSON on stdin)
 //   node memory.mjs context [--project p]        print the session brief
-//   node memory.mjs search <query> [--project p]
+//   node memory.mjs search <query> [--project p] [--kind bugfix|feature|decision|discovery|refactor|change]
 //   node memory.mjs add <text> [--type t] [--project p] [--tags a,b]
 //   node memory.mjs sessions [--project p]
 //   node memory.mjs timeline <session-id>
@@ -60,7 +60,7 @@ try {
       process.exit(0);
     }
     case "context": console.log(brief({ project: opt(rest, "--project") ?? process.cwd() })); break;
-    case "search": { const project = opt(rest, "--project"); console.log(callTool("memory_search", { query: rest.join(" "), project })); break; }
+    case "search": { const project = opt(rest, "--project"), kind = opt(rest, "--kind"); console.log(callTool("memory_search", { query: rest.join(" "), project, kind })); break; }
     case "add": {
       const type = opt(rest, "--type"), project = opt(rest, "--project"), tags = opt(rest, "--tags");
       console.log(callTool("memory_save", { text: rest.join(" "), type, project, tags: tags ? tags.split(",") : [] }));

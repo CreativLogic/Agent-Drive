@@ -1,23 +1,27 @@
 // MCP stdio server (newline-delimited JSON-RPC 2.0). Works with any MCP client.
 
 import {
-  TYPES, VERSION, loadMemories, addMemory, updateMemory, archiveMemory, search,
-  fmtIndex, fmtFull, brief, stats, normProject,
+  TYPES, KINDS, VERSION, loadMemories, addMemory, updateMemory, archiveMemory, search,
+  fmtIndex, fmtFull, brief, stats, normProject, stripPrivate,
 } from "./core.mjs";
 import { timeline } from "./capture.mjs";
 
 const typeProp = { type: "string", enum: TYPES };
+const kindProp = { type: "string", enum: KINDS, description: "Kind of work: bugfix, feature, decision, discovery, refactor or change." };
+const conceptsProp = { type: "array", items: { type: "string" }, description: "3 to 8 search keywords, including synonyms." };
+const filesProp = { type: "array", items: { type: "string" }, description: "File paths this memory is about (shown when those files are opened)." };
 
 export const TOOLS = [
   {
     name: "memory_search",
-    description: "Search shared memory (all devices and agents). Returns a compact index of ids and titles; call memory_get for full text. Use before work that may depend on past decisions, preferences or sessions.",
+    description: "Search shared memory (all devices and agents). Returns a compact index of ids, titles, kind and the estimated token cost of each; call memory_get for full text. Matches titles, text, tags, concepts and file paths. Use before work that may depend on past decisions, preferences or sessions.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Keywords. Empty returns the most recent." },
+        query: { type: "string", description: "Keywords or a file name/path. Empty returns the most recent." },
         project: { type: "string", description: "Limit to a project (plus global memories)." },
         type: typeProp,
+        kind: kindProp,
         limit: { type: "number", description: "Default 15, max 50." },
         full: { type: "boolean", description: "Return full text instead of the index." },
         include_archived: { type: "boolean" },
@@ -50,6 +54,9 @@ export const TOOLS = [
         type: typeProp,
         project: { type: "string", description: "Project or folder name. Omit for global memories." },
         tags: { type: "array", items: { type: "string" } },
+        kind: kindProp,
+        concepts: conceptsProp,
+        files: filesProp,
       },
       required: ["text"],
     },
@@ -59,7 +66,7 @@ export const TOOLS = [
     description: "Correct or extend an existing memory instead of saving a duplicate.",
     inputSchema: {
       type: "object",
-      properties: { id: { type: "string" }, text: { type: "string" }, title: { type: "string" }, type: typeProp, project: { type: "string" }, tags: { type: "array", items: { type: "string" } } },
+      properties: { id: { type: "string" }, text: { type: "string" }, title: { type: "string" }, type: typeProp, project: { type: "string" }, tags: { type: "array", items: { type: "string" } }, kind: kindProp, concepts: conceptsProp, files: filesProp },
       required: ["id"],
     },
   },
@@ -85,7 +92,7 @@ const queuedNote = ev => (ev?.status === "queued" || ev === "queued" ? " Sync fo
 export function callTool(name, a = {}) {
   switch (name) {
     case "memory_search": {
-      const res = search(loadMemories(), { query: a.query, project: a.project, type: a.type, limit: Math.min(a.limit || 15, 50), includeArchived: a.include_archived });
+      const res = search(loadMemories(), { query: a.query, project: a.project, type: a.type, kind: a.kind, limit: Math.min(a.limit || 15, 50), includeArchived: a.include_archived });
       if (!res.length) return "No matching memories.";
       return a.full ? res.map(fmtFull).join("\n\n") : res.map(fmtIndex).join("\n") + "\n\nmemory_get {ids} for full text.";
     }
@@ -107,7 +114,7 @@ export function callTool(name, a = {}) {
     }
     case "memory_save": {
       const all = loadMemories().filter(m => !m.archived);
-      const dupe = all.find(m => m.text.trim().toLowerCase() === String(a.text || "").trim().toLowerCase());
+      const dupe = all.find(m => m.text.trim().toLowerCase() === stripPrivate(a.text || "").trim().toLowerCase());
       if (dupe) return `Already saved as ${dupe.id}. Use memory_update to change it.`;
       const ev = addMemory(a);
       const similar = search(all, { query: ev.title, project: ev.project, limit: 3 }).filter(m => m.type !== "session");

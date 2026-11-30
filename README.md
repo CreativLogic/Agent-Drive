@@ -10,6 +10,8 @@ It's like [claude-mem](https://github.com/thedotmack/claude-mem), but with these
 - **Cross-agent.** Claude Code and Codex share one memory. Any other MCP agent (Gemini CLI, Cursor, Windsurf, Claude Desktop, your own) can join.
 - **No server, database or account.** It's plain JSONL files, needs Node 18+ and has zero npm dependencies.
 - **Persistent.** Every write is fsynced. It works offline and syncs later. A local mirror keeps memory readable when the drive is unmounted, and nothing is ever deleted.
+- **File-aware recall.** Before Claude Code reads or edits a file, past work linked to that file shows up in context.
+- **Private by tag.** Wrap anything in `<private>...</private>` and it is never stored.
 
 ---
 
@@ -58,30 +60,47 @@ node install.mjs --data "G:\My Drive\Agent-Drive-memory"
 | When | Claude Code | Codex | What Agent Drive does |
 |---|---|---|---|
 | Session starts | `SessionStart` | `SessionStart` | Injects a brief: recent sessions for this project, project memories, global preferences, decisions and lessons |
-| You send a prompt | `UserPromptSubmit` | `UserPromptSubmit` | Records it, with secrets redacted |
-| A tool runs | `PostToolUse` | `PostToolUse` | Records a one-line observation (file edited, command run, failed or not) |
+| You send a prompt | `UserPromptSubmit` | `UserPromptSubmit` | Records it, with secrets redacted and `<private>` text removed |
+| A file is about to be read or edited | `PreToolUse` (Read, Edit, Write, MultiEdit, NotebookEdit) | – | Shows up to 5 memories and session summaries linked to that file, once per file per session. Silent when nothing matches |
+| A tool runs | `PostToolUse` | `PostToolUse` | Records a one-line observation (file edited, command run, failed or not) and the files it changed |
 | A turn ends | `Stop` | `Stop` | Every few minutes of activity, summarizes the session in the background |
 | Session ends or compacts | `SessionEnd`, `PreCompact` | – | Final summary |
 
 The summary is written by your own agent CLI running headless (Claude Haiku via `claude -p`, or `codex exec`), so no extra API key is needed. It records what was asked, investigated, learned and completed, plus the next steps. It also pulls out up to 3 durable memories (decisions, preferences, lessons). If no CLI is available, it falls back to a simple rule-based summary that uses no model.
 
+Every summary and extracted memory also gets:
+
+- **kind**: `bugfix`, `feature`, `decision`, `discovery`, `refactor` or `change`
+- **concepts**: 3 to 8 search keywords, including synonyms (search `login` and find a session about `auth`)
+- **files**: the paths touched, which power file-aware recall and file-name search
+
 Sessions that end before they get summarized are picked up the next time you start a session on that device.
+
+File-aware recall reads the local mirror, so it adds well under a second and never waits on the cloud drive. Codex does not get it yet: its hooks do not pass file context the same way.
+
+### Keeping things out of memory
+
+Wrap text in `<private>...</private>` in a prompt, a file you pass to a tool, or a `memory_save` call. It is replaced with `[private]` before anything is written. An unclosed `<private>` hides everything after it.
 
 ## Tools your agents get (MCP)
 
 | Tool | Use |
 |---|---|
-| `memory_search` | Keyword search across everything; returns a compact index |
+| `memory_search` | Search titles, text, tags, concepts and file paths. Filter by `type`, `kind` or `project`. Returns a compact index with an estimated token cost per result |
 | `memory_get` | Full text for ids from the index |
 | `memory_sessions` | Recent session summaries |
 | `memory_timeline` | Replay the prompts and tool calls of one session |
-| `memory_save` | Save a decision, preference, lesson or fact |
+| `memory_save` | Save a decision, preference, lesson or fact. Optional `kind`, `concepts` and `files` |
 | `memory_update` | Correct a memory instead of duplicating it |
 | `memory_archive` | Hide a wrong memory (restore anytime) |
 | `memory_context` | The session-start brief, on demand |
 | `memory_stats` | Counts and sync status |
 
-Search uses progressive disclosure, like claude-mem: an index first, full text on request, so it costs few tokens.
+Search uses progressive disclosure, like claude-mem: an index first, full text on request, so it costs few tokens. Each index line ends with `~N tok`, the rough cost of fetching it with `memory_get`, so the agent can pick what is worth reading:
+
+```
+[m_mx2qe1c898772c] 2026-11-30 (session/feature, my-app) Add login rate limiting ~180 tok
+```
 
 ## Web viewer
 
@@ -89,7 +108,7 @@ Search uses progressive disclosure, like claude-mem: an index first, full text o
 node server/memory.mjs viewer
 ```
 
-This opens a local, read-only viewer at `http://127.0.0.1:37778`, or the next free port if that one is taken. You can search, filter by type and project, and expand any session into its timeline.
+This opens a local, read-only viewer at `http://127.0.0.1:37778`, or the next free port if that one is taken. You can search, filter by type, kind and project, see concepts and files, and expand any session into its timeline.
 
 ---
 
@@ -137,6 +156,7 @@ Agent-Drive/data/
 ## Privacy and safety
 
 - Memory stays in your files and your cloud account. Agent Drive has no server and no telemetry.
+- `<private>...</private>` text is stripped from prompts, tool observations and saved memories before anything is written.
 - Text that looks like an API key, token or private key is refused by `memory_save`. In captured prompts and tool calls it's redacted, along with `password=…` style values.
 - The viewer binds to `127.0.0.1` only and is read-only.
 - The summarizer runs your agent CLI with tools disabled, and its own run is excluded from capture.
@@ -161,6 +181,7 @@ Agent-Drive/data/
 ```bash
 node server/memory.mjs context --project my-app      # the session brief
 node server/memory.mjs search "auth flow"
+node server/memory.mjs search checkout.ts --kind bugfix
 node server/memory.mjs add "We use pnpm, not npm" --type preference
 node server/memory.mjs sessions
 node server/memory.mjs timeline <session-id>
@@ -183,7 +204,7 @@ This removes Agent Drive from every agent config and leaves your memory files al
 node --test
 ```
 
-The tests cover the MCP protocol, capture and redaction, summaries, offline queueing, mirror reads, multi-device sync and torn-line recovery. Pull requests are welcome.
+The tests cover the MCP protocol, capture and redaction, private tags, summaries with concepts, files and kinds, file-aware recall, the installer, offline queueing, mirror reads, multi-device sync and torn-line recovery. Pull requests are welcome.
 
 ## License
 

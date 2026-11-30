@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, "..", "..");
 export const SERVER_ENTRY = path.join(ROOT, "server", "memory.mjs");
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 
 const clean = s => String(s || "").toLowerCase().replace(/[^a-z0-9-]/g, "") || "unknown";
 
@@ -38,6 +38,8 @@ export const cfg = {
 export function setClient(c) { if (c) cfg.client = clean(c); }
 
 export const TYPES = ["fact", "decision", "preference", "project", "lesson", "reference", "session", "todo"];
+// What kind of work a session or memory came from (set by the summarizer, optional on manual saves).
+export const KINDS = ["bugfix", "feature", "decision", "discovery", "refactor", "change"];
 
 // ---------- paths ----------
 
@@ -187,7 +189,11 @@ export function readEvents(kind, opts = {}) {
   const mirrorDir = localPath("mirror", kind);
   const recursive = kind !== "mem";
   const wanted = f => !opts.months || opts.months.some(m => f.includes(`${path.sep}${m}${path.sep}`));
-  if (syncAvailable()) {
+  // opts.local: read the local mirror when it has data (fast path for hooks that must not wait on a cloud drive).
+  const mirrorFiles = opts.local ? listJsonl(mirrorDir, recursive).filter(wanted) : [];
+  if (mirrorFiles.length) {
+    for (const f of mirrorFiles) { try { parseInto(fs.readFileSync(f, "utf8"), events); } catch {} }
+  } else if (syncAvailable()) {
     for (const f of listJsonl(sharedDir, recursive).filter(wanted)) {
       let text;
       try { text = fs.readFileSync(f, "utf8"); } catch { continue; }
@@ -232,8 +238,12 @@ const SECRET_PATTERNS = [
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
 ];
 export function looksSecret(s) { return SECRET_PATTERNS.some(re => re.test(String(s || ""))); }
+// <private>...</private> marks text that must never be stored. An unclosed tag hides everything after it.
+export function stripPrivate(s) {
+  return String(s ?? "").replace(/<private>[\s\S]*?(<\/private>|$)/gi, "[private]");
+}
 export function redact(s) {
-  let out = String(s || "");
+  let out = stripPrivate(s);
   for (const re of SECRET_PATTERNS) out = out.replace(new RegExp(re.source, "g"), "[REDACTED]");
   return out.replace(/\b(password|passwd|pwd|secret|token|api[_-]?key)(\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi, "$1$2[REDACTED]");
 }
@@ -241,9 +251,9 @@ function assertNoSecrets(s) {
   if (looksSecret(s)) throw new Error("refused: this looks like a key, token or private key. Keep secrets in a password manager, not shared memory.");
 }
 
-export function loadMemories() {
+export function loadMemories(opts = {}) {
   const mem = new Map();
-  for (const e of readEvents("mem")) {
+  for (const e of readEvents("mem", opts)) {
     if (e.op === "add") mem.set(e.id, { ...e, archived: false, updated: e.ts });
     else if (!mem.has(e.id)) continue;
     else if (e.op === "update") Object.assign(mem.get(e.id), e.fields || {}, { updated: e.ts });
@@ -258,9 +268,18 @@ function toTags(tags) {
   if (Array.isArray(tags)) return tags.map(String).map(s => s.trim()).filter(Boolean);
   return tags ? String(tags).split(",").map(s => s.trim()).filter(Boolean) : [];
 }
+export function toConcepts(c) {
+  return [...new Set(toTags(c).map(x => stripPrivate(x).toLowerCase().slice(0, 40)).filter(x => x && x !== "[private]"))].slice(0, 8);
+}
+export function toFiles(f) {
+  return [...new Set(toTags(f).map(x => stripPrivate(x).replace(/^["']|["']$/g, "").slice(0, 260)).filter(x => x && x !== "[private]"))].slice(0, 20);
+}
+export const toKind = k => (KINDS.includes(String(k || "").toLowerCase()) ? String(k).toLowerCase() : undefined);
 
-export function addMemory({ text, title, type, tags, project, session }) {
+export function addMemory({ text, title, type, tags, project, session, kind, concepts, files }) {
   if (!text || !String(text).trim()) throw new Error("text is required");
+  text = stripPrivate(text);
+  if (title) title = stripPrivate(title);
   assertNoSecrets(text); assertNoSecrets(title);
   const ev = {
     op: "add", id: newId(), ts: now(), device: cfg.device, client: cfg.client,
@@ -271,14 +290,21 @@ export function addMemory({ text, title, type, tags, project, session }) {
     project: normProject(project),
   };
   if (session) ev.session = String(session);
+  if (toKind(kind)) ev.kind = toKind(kind);
+  const c = toConcepts(concepts), f = toFiles(files);
+  if (c.length) ev.concepts = c;
+  if (f.length) ev.files = f;
   ev.status = writeEvent("mem", ev);
   return ev;
 }
 
 export function updateMemory(id, fields) {
   const clean = {};
-  for (const k of ["text", "title", "type"]) if (fields[k] !== undefined) clean[k] = String(fields[k]);
+  for (const k of ["text", "title", "type"]) if (fields[k] !== undefined) clean[k] = stripPrivate(fields[k]);
   if (fields.tags !== undefined) clean.tags = toTags(fields.tags);
+  if (fields.concepts !== undefined) clean.concepts = toConcepts(fields.concepts);
+  if (fields.files !== undefined) clean.files = toFiles(fields.files);
+  if (fields.kind !== undefined && toKind(fields.kind)) clean.kind = toKind(fields.kind);
   if (fields.project !== undefined) clean.project = normProject(fields.project);
   if (clean.type && !TYPES.includes(clean.type)) delete clean.type;
   assertNoSecrets(clean.text); assertNoSecrets(clean.title);
@@ -295,7 +321,10 @@ export function archiveMemory(id, restore = false) {
 const STOP = new Set("the a an and or of to in on for is are was were be with at by it this that from as i my me we our you your".split(" "));
 export const tokens = s => String(s || "").toLowerCase().split(/[^a-z0-9$%]+/).filter(w => w && !STOP.has(w));
 
-export function search(all, { query, project, type, limit = 10, includeArchived = false }) {
+export const normPath = p => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+export const baseName = p => normPath(p).split("/").pop();
+
+export function search(all, { query, project, type, kind, limit = 10, includeArchived = false }) {
   const q = tokens(query);
   const phrase = String(query || "").toLowerCase().trim();
   const proj = normProject(project);
@@ -304,13 +333,18 @@ export function search(all, { query, project, type, limit = 10, includeArchived 
   for (const m of all) {
     if (m.archived && !includeArchived) continue;
     if (type && m.type !== type) continue;
+    if (kind && m.kind !== kind) continue;
     if (proj && m.project && m.project !== proj) continue;
     let score = 0;
     if (q.length) {
       const title = tokens(m.title), body = tokens(m.text), tags = (m.tags || []).flatMap(tokens);
+      const concepts = (m.concepts || []).flatMap(tokens), fileToks = (m.files || []).flatMap(tokens);
       const hit = (arr, w, wt) => arr.reduce((s, x) => s + (x === w ? wt : w.length > 2 && x.startsWith(w) ? wt * 0.5 : 0), 0);
-      for (const w of q) score += hit(title, w, 3) + Math.min(hit(body, w, 1), 4) + hit(tags, w, 2);
+      for (const w of q) score += hit(title, w, 3) + Math.min(hit(body, w, 1), 4) + hit(tags, w, 2) + hit(concepts, w, 2) + Math.min(hit(fileToks, w, 1.5), 3);
       if (phrase.length > 3 && `${m.title} ${m.text}`.toLowerCase().includes(phrase)) score += 5;
+      // a query that names a file: match on basename or on the path
+      const qp = normPath(phrase);
+      if (qp.length > 3 && /[./]/.test(qp) && (m.files || []).some(f => baseName(f) === qp || normPath(f).includes(qp))) score += 5;
       if (score === 0) continue;
     }
     score += 1 / (1 + (nowMs - Date.parse(m.updated || m.ts)) / 86400000 / 30); // recency
@@ -321,13 +355,46 @@ export function search(all, { query, project, type, limit = 10, includeArchived 
   return scored.slice(0, limit).map(s => s.m);
 }
 
+// Rough token cost of reading a memory with memory_get (about 4 characters per token).
+export const tokenCost = m => Math.max(1, Math.ceil(fmtFull(m).length / 4));
+export const typeLabel = m => m.type + (m.kind && m.kind !== m.type ? "/" + m.kind : "");
+
 export function fmtIndex(m) {
-  return `[${m.id}] ${String(m.updated || m.ts).slice(0, 10)} (${m.type}${m.project ? ", " + m.project : ""}) ${m.title}${m.archived ? " [archived]" : ""}`;
+  return `[${m.id}] ${String(m.updated || m.ts).slice(0, 10)} (${typeLabel(m)}${m.project ? ", " + m.project : ""}) ${m.title}${m.archived ? " [archived]" : ""} ~${tokenCost(m)} tok`;
 }
+
+// Memories and session summaries linked to a file path. Full-path suffix matches always count;
+// a bare basename match counts only for distinctive names (not index.js, README.md, ...).
+const GENERIC_BASENAMES = /^(index|main|mod|lib|app|readme|package|package-lock|config|settings|__init__|setup|makefile|dockerfile|cargo|pyproject|tsconfig|\.env|claude|agents)(\.[a-z0-9]+)*$/;
+export function linkedToFile(all, file, { project, excludeSession, limit = 5 } = {}) {
+  const target = normPath(file), base = baseName(file);
+  if (!target || !base) return [];
+  const proj = normProject(project);
+  const suffix = (a, b) => a === b || a.endsWith("/" + b) || b.endsWith("/" + a);
+  const scored = [];
+  for (const m of all) {
+    if (m.archived || !m.files?.length) continue;
+    if (excludeSession && m.session === excludeSession) continue;
+    let best = 0;
+    for (const f of m.files) {
+      const nf = normPath(f);
+      if (nf.includes("/") && suffix(nf, target)) best = Math.max(best, 3);
+      else if (baseName(nf) === base && !GENERIC_BASENAMES.test(base)) best = Math.max(best, 1);
+    }
+    if (!best) continue;
+    // a basename match in another project is a coincidence
+    if (best < 3 && proj && m.project && m.project !== proj) continue;
+    scored.push({ m, best });
+  }
+  scored.sort((a, b) => b.best - a.best || (a.m.updated < b.m.updated ? 1 : -1));
+  return scored.slice(0, limit).map(s => s.m);
+}
+
 export function fmtFull(m) {
   const tags = m.tags?.length ? ` #${m.tags.join(" #")}` : "";
-  const meta = [m.type, m.project || "global", String(m.updated || m.ts).slice(0, 10), `${m.device}/${m.client}`, m.session ? `session ${m.session}` : ""].filter(Boolean).join(" | ");
-  return `[${m.id}] ${m.title}${tags}\n  (${meta}${m.archived ? " | ARCHIVED" : ""})\n  ${m.text.replace(/\n/g, "\n  ")}`;
+  const extra = [m.concepts?.length ? `concepts: ${m.concepts.join(", ")}` : "", m.files?.length ? `files: ${m.files.join(", ")}` : ""].filter(Boolean);
+  const meta = [typeLabel(m), m.project || "global", String(m.updated || m.ts).slice(0, 10), `${m.device}/${m.client}`, m.session ? `session ${m.session}` : ""].filter(Boolean).join(" | ");
+  return `[${m.id}] ${m.title}${tags}\n  (${meta}${m.archived ? " | ARCHIVED" : ""})\n  ${m.text.replace(/\n/g, "\n  ")}${extra.length ? "\n  " + extra.join("\n  ") : ""}`;
 }
 
 const byUpdatedDesc = (a, b) => (a.updated < b.updated ? 1 : a.updated > b.updated ? -1 : 0);
@@ -366,7 +433,7 @@ export function brief({ project, limit = 25, sessions = 3 }) {
     lines.push("", "## Memories");
     for (const m of pick) {
       const body = m.text !== m.title ? ": " + m.text.replace(/\s+/g, " ").slice(0, 240) : "";
-      lines.push(`- [${m.id}] (${m.type}${m.project ? ", " + m.project : ""}) ${m.title}${body}`);
+      lines.push(`- [${m.id}] (${typeLabel(m)}${m.project ? ", " + m.project : ""}) ${m.title}${body}`);
     }
   }
   lines.push("", "memory_search finds more (returns ids), memory_get shows full text, memory_timeline replays a session, memory_save stores durable facts.");
@@ -381,6 +448,7 @@ export function stats() {
     pendingQueued: pendingCount(), writer: writerFile(),
     total: all.length, active: all.filter(m => !m.archived).length,
     byDevice: count("device"), byClient: count("client"), byType: count("type"), byProject: count("project"),
+    byKind: all.reduce((o, m) => (m.kind ? ((o[m.kind] = (o[m.kind] || 0) + 1), o) : o), {}),
   };
 }
 

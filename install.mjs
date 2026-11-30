@@ -70,6 +70,9 @@ function setJsonMcp(file, client, label, withType = true) {
   log(`${had ? "~" : "+"} ${label}: MCP server ${had ? "updated" : "added"} (${file})`);
 }
 
+// PreToolUse only fires for file tools: it shows past work linked to the file being opened.
+const MATCHERS = { PreToolUse: "Read|Edit|Write|MultiEdit|NotebookEdit" };
+
 // Claude Code / Codex style hooks: { hooks: { Event: [ { matcher?, hooks: [ {type, command, timeout} ] } ] } }
 function setHooks(file, client, events, label) {
   const cfg = readJson(file);
@@ -86,7 +89,9 @@ function setHooks(file, client, events, label) {
   }
   if (!UNINSTALL) {
     for (const ev of events) {
-      (cfg.hooks[ev] ??= []).push({ hooks: [{ type: "command", command: `"${NODE}" "${SERVER}" hook ${ev} --client ${client}`, timeout: ev === "SessionStart" ? 15 : 10 }] });
+      const group = { hooks: [{ type: "command", command: `"${NODE}" "${SERVER}" hook ${ev} --client ${client}`, timeout: ev === "SessionStart" ? 15 : ev === "PreToolUse" ? 5 : 10 }] };
+      if (MATCHERS[ev]) group.matcher = MATCHERS[ev];
+      (cfg.hooks[ev] ??= []).push(group);
     }
   }
   if (UNINSTALL && !removed) return;
@@ -146,7 +151,7 @@ const AGENTS = {
     detect: () => fs.existsSync(path.join(HOME, ".claude")) || fs.existsSync(path.join(HOME, ".claude.json")),
     install() {
       setJsonMcp(path.join(HOME, ".claude.json"), "claude", "Claude Code");
-      setHooks(path.join(HOME, ".claude", "settings.json"), "claude", ["SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd", "PreCompact"], "Claude Code");
+      setHooks(path.join(HOME, ".claude", "settings.json"), "claude", ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd", "PreCompact"], "Claude Code");
       setInstructions(path.join(HOME, ".claude", "CLAUDE.md"), "Claude Code");
     },
   },

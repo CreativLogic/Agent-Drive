@@ -20,18 +20,19 @@ pre{white-space:pre-wrap;margin:0;font:inherit}button{font:inherit;font-size:12p
 .tl{font:12px/1.5 ui-monospace,Consolas,monospace;color:var(--mute);margin-top:8px;white-space:pre-wrap}
 </style></head><body>
 <header><h1>Agent Drive</h1><div id="stat"></div></header>
-<div class="bar"><input id="q" placeholder="Search memories and sessions"><select id="type"><option value="">All types</option></select><select id="proj"><option value="">All projects</option></select><label style="align-self:center;font-size:13px"><input type="checkbox" id="arch" style="min-width:0"> archived</label></div>
+<div class="bar"><input id="q" placeholder="Search memories and sessions"><select id="type"><option value="">All types</option></select><select id="kind"><option value="">All kinds</option></select><select id="proj"><option value="">All projects</option></select><label style="align-self:center;font-size:13px"><input type="checkbox" id="arch" style="min-width:0"> archived</label></div>
 <main id="list"></main>
 <script>
 const $=s=>document.querySelector(s);const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function j(u){const r=await fetch(u);return r.json()}
 async function init(){const s=await j("/api/stats");$("#stat").textContent=s.active+" memories · "+Object.keys(s.byDevice).length+" device(s) · "+(s.syncAvailable?"synced":"offline, local copy")+(s.pendingQueued?" · "+s.pendingQueued+" queued":"");
 for(const t of Object.keys(s.byType))$("#type").insertAdjacentHTML("beforeend","<option>"+esc(t)+"</option>");
+for(const k of Object.keys(s.byKind||{}))$("#kind").insertAdjacentHTML("beforeend","<option>"+esc(k)+"</option>");
 for(const p of Object.keys(s.byProject))$("#proj").insertAdjacentHTML("beforeend","<option value='"+esc(p==="global"?"":p)+"'>"+esc(p)+"</option>");load()}
-let tm;async function load(){const u=new URLSearchParams({q:$("#q").value,type:$("#type").value,project:$("#proj").value,archived:$("#arch").checked?"1":""});
-const rows=await j("/api/memories?"+u);$("#list").innerHTML=rows.length?rows.map(m=>"<div class=m><div class=t>"+esc(m.title)+"</div><div class=meta><span class=chip>"+esc(m.type)+"</span>"+esc(m.project||"global")+" · "+esc((m.updated||m.ts).slice(0,16).replace("T"," "))+" · "+esc(m.device+"/"+m.client)+(m.archived?" · archived":"")+" · "+esc(m.id)+"</div><pre>"+esc(m.text)+"</pre>"+(m.session?"<button data-s='"+esc(m.session)+"'>timeline</button><div class=tl></div>":"")+"</div>").join(""):"<p style='color:var(--mute)'>No memories match.</p>"}
+let tm;async function load(){const u=new URLSearchParams({q:$("#q").value,type:$("#type").value,kind:$("#kind").value,project:$("#proj").value,archived:$("#arch").checked?"1":""});
+const rows=await j("/api/memories?"+u);$("#list").innerHTML=rows.length?rows.map(m=>"<div class=m><div class=t>"+esc(m.title)+"</div><div class=meta><span class=chip>"+esc(m.type)+"</span>"+(m.kind?"<span class=chip>"+esc(m.kind)+"</span>":"")+esc(m.project||"global")+" · "+esc((m.updated||m.ts).slice(0,16).replace("T"," "))+" · "+esc(m.device+"/"+m.client)+(m.archived?" · archived":"")+" · "+esc(m.id)+"</div><pre>"+esc(m.text)+"</pre>"+((m.concepts||[]).length||(m.files||[]).length?"<div class=meta>"+(m.concepts||[]).map(c=>"<span class=chip>"+esc(c)+"</span>").join("")+((m.files||[]).length?" files: "+esc(m.files.join(", ")):"")+"</div>":"")+(m.session?"<button data-s='"+esc(m.session)+"'>timeline</button><div class=tl></div>":"")+"</div>").join(""):"<p style='color:var(--mute)'>No memories match.</p>"}
 $("#list").addEventListener("click",async e=>{const b=e.target.closest("button[data-s]");if(!b)return;const box=b.nextElementSibling;if(box.textContent){box.textContent="";return}const r=await fetch("/api/timeline?session="+encodeURIComponent(b.dataset.s));box.textContent=await r.text()});
-for(const id of ["#type","#proj","#arch"])$(id).addEventListener("change",load);$("#q").addEventListener("input",()=>{clearTimeout(tm);tm=setTimeout(load,200)});init();
+for(const id of ["#type","#kind","#proj","#arch"])$(id).addEventListener("change",load);$("#q").addEventListener("input",()=>{clearTimeout(tm);tm=setTimeout(load,200)});init();
 </script></body></html>`;
 
 export function runViewer(port = 37778) {
@@ -44,7 +45,7 @@ export function runViewer(port = 37778) {
       if (u.pathname === "/api/stats") return send(200, JSON.stringify(stats()));
       if (u.pathname === "/api/memories") {
         const rows = search(loadMemories(), {
-          query: u.searchParams.get("q") || "", type: u.searchParams.get("type") || "", project: u.searchParams.get("project") || "",
+          query: u.searchParams.get("q") || "", type: u.searchParams.get("type") || "", kind: u.searchParams.get("kind") || "", project: u.searchParams.get("project") || "",
           includeArchived: !!u.searchParams.get("archived"), limit: 200,
         });
         return send(200, JSON.stringify(rows));

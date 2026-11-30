@@ -8,6 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   cfg, setClient, normProject, redact, writeEvent, readEvents, monthOf, now, brief,
   loadMemories, addMemory, updateMemory, updateState, readState, localPath, TYPES, SERVER_ENTRY,
+  KINDS, toConcepts, toFiles, toKind, linkedToFile, normPath, typeLabel, tokens,
 } from "./core.mjs";
 
 const clip = (s, n) => { s = String(s ?? "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -36,9 +37,11 @@ export function runHook(event, input, client) {
     case "PostToolUse": {
       const tool = String(input.tool_name || input.toolName || "tool");
       if (OWN_TOOLS.test(tool)) return "";
-      record({ sid, cwd, project, kind: "tool", tool, text: describeTool(tool, input) });
+      record({ sid, cwd, project, kind: "tool", tool, text: describeTool(tool, input), files: toolFiles(tool, input) });
       return "";
     }
+    case "PreToolUse":
+      return recallForFile(sid, cwd, project, input);
     case "Stop":
     case "SessionEnd":
     case "PreCompact":
@@ -49,13 +52,16 @@ export function runHook(event, input, client) {
   }
 }
 
-function record({ sid, cwd, project, kind, tool, text }) {
+function record({ sid, cwd, project, kind, tool, text, files }) {
   const ev = { op: "obs", ts: now(), device: cfg.device, client: cfg.client, session: sid, project, kind, text };
   if (tool) ev.tool = tool;
+  if (files?.length) ev.files = files;
   writeEvent("obs", ev);
   updateState(st => {
     const s = (st.sessions[sid] ??= { count: 0, summarized: 0, client: cfg.client, project, cwd });
-    s.count++;
+    s.count = (s.count || 0) + 1;
+    s.project ??= project;
+    s.cwd ??= cwd;
     s.updated = ev.ts;
     s.client = cfg.client;
   });
@@ -78,6 +84,61 @@ function describeTool(tool, input) {
     d = `${tool}: ${files.length ? files.join(", ") : ti.input}`;
   } else d = `${tool} ${JSON.stringify(ti)}`;
   return clip(redact(d), 300) + (failed ? " [failed]" : "");
+}
+
+const EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|ApplyPatch|str_replace|create_file|write_file|edit_file|replace)/i;
+const RECALL_TOOLS = /^(Read|Edit|Write|MultiEdit|NotebookEdit|NotebookRead|apply_patch|ApplyPatch|view|read_file|write_file|edit_file|create_file|str_replace)/i;
+const patchFiles = s => [...String(s).matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map(m => m[1].trim());
+
+// File paths a tool call names (edit/write/read style tools only).
+function pathsOf(input) {
+  const ti = input.tool_input || input.toolInput || input.arguments || {};
+  if (typeof ti === "string") return patchFiles(ti);
+  const out = [ti.file_path, ti.path, ti.notebook_path, ti.filePath].filter(x => typeof x === "string" && x);
+  if (typeof ti.input === "string") out.push(...patchFiles(ti.input));
+  if (typeof ti.patch === "string") out.push(...patchFiles(ti.patch));
+  return out;
+}
+// Files changed by a tool call, recorded on the observation so summaries can link to them.
+function toolFiles(tool, input) {
+  if (!EDIT_TOOLS.test(tool)) return [];
+  return toFiles(pathsOf(input).map(p => redact(p)));
+}
+
+// PreToolUse: before a file is read or edited, show memories and session summaries linked to it.
+// Silent when nothing matches; each file is shown at most once per session.
+function recallForFile(sid, cwd, project, input) {
+  const tool = String(input.tool_name || input.toolName || "");
+  if (!RECALL_TOOLS.test(tool)) return "";
+  const files = [...new Set(pathsOf(input))].slice(0, 3);
+  if (!files.length) return "";
+  const shown = new Set(readState().sessions?.[sid]?.recalled || []);
+  const all = loadMemories({ local: true });
+  const lines = [], newly = [], used = new Set();
+  for (const f of files) {
+    const key = normPath(path.isAbsolute(f) ? f : path.join(cwd, f));
+    if (shown.has(key)) continue;
+    const hits = linkedToFile(all, f, { project, excludeSession: sid, limit: 5 }).filter(m => !used.has(m.id));
+    if (!hits.length) continue;
+    newly.push(key);
+    lines.push(`Agent Drive: past work linked to ${path.basename(f)}`);
+    for (const m of hits) {
+      if (used.size >= 5) break;
+      used.add(m.id);
+      const body = m.type === "session"
+        ? (m.text.match(/^Completed: (.+)$/m) || m.text.match(/^Request: (.+)$/m) || [])[1] || ""
+        : m.text;
+      lines.push(`- [${m.id}] ${String(m.updated || m.ts).slice(0, 10)} (${typeLabel(m)}) ${clip(m.title, 90)}${body && body !== m.title ? ": " + clip(body, 160) : ""}`);
+    }
+  }
+  if (!lines.length) return "";
+  updateState(st => {
+    const s = (st.sessions[sid] ??= { count: 0, summarized: 0, client: cfg.client, project, cwd });
+    s.recalled = [...new Set([...(s.recalled || []), ...newly])].slice(-200);
+    s.updated = now(); // keeps the entry from being pruned as stale
+  });
+  lines.push("memory_get {ids} for full text.");
+  return JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: lines.join("\n") } });
 }
 
 // ---------- scheduling summaries ----------
@@ -144,7 +205,10 @@ Return ONLY a JSON object, no prose, with these keys:
   "learned": "non-obvious findings",
   "completed": "what was actually done or shipped",
   "next_steps": "what is left or should happen next, or empty",
-  "memories": [ { "type": "fact|decision|preference|lesson|reference|todo", "title": "...", "text": "self-contained statement including why it matters", "scope": "project|global" } ]
+  "kind": "${KINDS.join("|")} (the main kind of work in this session)",
+  "concepts": ["3 to 8 short lowercase keywords for search, including common synonyms, e.g. auth, login, oauth"],
+  "files": ["paths of files created, edited or central to the work, as they appear in the log"],
+  "memories": [ { "type": "fact|decision|preference|lesson|reference|todo", "kind": "${KINDS.join("|")}", "title": "...", "text": "self-contained statement including why it matters", "scope": "project|global", "concepts": ["..."], "files": ["paths this memory is about, or empty"] } ]
 }
 "memories" holds at most 3 durable items worth remembering in future sessions (decisions and their reasons, user preferences or corrections, lessons, important facts). Use [] when nothing qualifies. Never include secrets, keys, passwords or tokens.
 ${previous ? `\nPREVIOUS SUMMARY:\n${previous}\n` : ""}
@@ -193,10 +257,34 @@ function parseJson(text) {
   try { return JSON.parse(m[0]); } catch { return null; }
 }
 
+// Files changed in a session: from the observation's files field, or parsed from older observations.
+function observedFiles(obs) {
+  const out = [];
+  for (const e of obs) {
+    if (e.kind !== "tool") continue;
+    if (e.files?.length) { out.push(...e.files); continue; }
+    if (!EDIT_TOOLS.test(e.tool || e.text)) continue;
+    const rest = e.text.replace(/ \[failed\]$/, "").replace(/^\S+:?\s*/, "");
+    for (const part of rest.split(/,\s*/)) {
+      const p = part.replace(/^(add|update|delete)\s+/i, "").trim();
+      if (p && !p.startsWith("{") && /[./\\]/.test(p) && p.length < 260) out.push(p);
+    }
+  }
+  return toFiles(out);
+}
+
 function heuristic(obs) {
   const prompts = obs.filter(e => e.kind === "prompt").map(e => e.text);
-  const files = [...new Set(obs.filter(e => e.kind === "tool" && /^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|ApplyPatch)/i.test(e.text)).map(e => e.text.replace(/^\S+:?\s*/, "")))];
+  const files = observedFiles(obs);
   const commands = obs.filter(e => e.kind === "tool" && /^(Bash|shell|exec_command|PowerShell)/i.test(e.text)).length;
+  const freq = new Map();
+  for (const w of prompts.flatMap(tokens)) if (w.length > 3 && !/^\d+$/.test(w) && w !== "private" && w !== "redacted") freq.set(w, (freq.get(w) || 0) + 1);
+  const concepts = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(e => e[0]);
+  const text = prompts.join(" ").toLowerCase();
+  const kind = /\b(fix|bug|error|broken|crash|fail)/.test(text) ? "bugfix"
+    : /\b(refactor|clean ?up|rename|simplify)/.test(text) ? "refactor"
+    : /\b(add|build|create|implement|feature)/.test(text) && files.length ? "feature"
+    : files.length ? "change" : "discovery";
   return {
     title: clip(prompts[0] || "Work session", 80),
     request: clip(prompts.join(" / "), 500),
@@ -204,6 +292,7 @@ function heuristic(obs) {
     learned: "",
     completed: [files.length ? `Changed: ${clip(files.join(", "), 400)}` : "", commands ? `${commands} commands run` : ""].filter(Boolean).join(". "),
     next_steps: "",
+    kind, concepts, files,
     memories: [],
   };
 }
@@ -230,15 +319,27 @@ export function summarize(sid, client) {
       `(${obs.length} observations, ${raw ? "agent summary" : "heuristic summary"})`,
     ].filter(Boolean).join("\n");
     const title = clip(redact(s.title || "Work session"), 100);
+    const meta = {
+      kind: toKind(s.kind) || heuristic(obs).kind,
+      concepts: toConcepts((Array.isArray(s.concepts) ? s.concepts : []).map(redact)),
+      files: toFiles([...observedFiles(obs), ...(Array.isArray(s.files) ? s.files : []).map(redact)]),
+    };
+    if (!meta.concepts.length) meta.concepts = heuristic(obs).concepts;
     let memId = existing?.id;
-    if (existing) updateMemory(existing.id, { title, text });
-    else memId = addMemory({ text, title, type: "session", project, session: sid, tags: ["auto"] }).id;
+    if (existing) updateMemory(existing.id, { title, text, ...meta });
+    else memId = addMemory({ text, title, type: "session", project, session: sid, tags: ["auto"], ...meta }).id;
 
     const known = new Set(all.filter(m => !m.archived).map(m => m.text.trim().toLowerCase()));
     for (const m of (Array.isArray(s.memories) ? s.memories : []).slice(0, 3)) {
       if (!m?.text || known.has(String(m.text).trim().toLowerCase())) continue;
       try {
-        addMemory({ text: m.text, title: m.title, type: TYPES.includes(m.type) && m.type !== "session" ? m.type : "fact", project: m.scope === "global" ? "" : project, session: sid, tags: ["auto"] });
+        addMemory({
+          text: m.text, title: m.title, type: TYPES.includes(m.type) && m.type !== "session" ? m.type : "fact",
+          project: m.scope === "global" ? "" : project, session: sid, tags: ["auto"],
+          kind: toKind(m.kind) || meta.kind,
+          concepts: Array.isArray(m.concepts) && m.concepts.length ? m.concepts.map(redact) : meta.concepts,
+          files: Array.isArray(m.files) ? m.files.map(redact) : [],
+        });
       } catch { /* refused (looked like a secret) */ }
     }
     updateState(stt => {
