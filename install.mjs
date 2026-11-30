@@ -150,6 +150,11 @@ const AGENTS = {
     label: "Claude Code",
     detect: () => fs.existsSync(path.join(HOME, ".claude")) || fs.existsSync(path.join(HOME, ".claude.json")),
     install() {
+      // The Claude Code plugin already registers the MCP server and hooks; doing both would capture twice.
+      const enabled = (() => { try { return readJson(path.join(HOME, ".claude", "settings.json")).enabledPlugins || {}; } catch { return {}; } })();
+      if (!UNINSTALL && !flag("--force") && Object.keys(enabled).some(k => k.startsWith("agent-drive@") && enabled[k])) {
+        return log("= Claude Code: the agent-drive plugin is enabled, so nothing to add here (use --force to install both)");
+      }
       setJsonMcp(path.join(HOME, ".claude.json"), "claude", "Claude Code");
       setHooks(path.join(HOME, ".claude", "settings.json"), "claude", ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd", "PreCompact"], "Claude Code");
       setInstructions(path.join(HOME, ".claude", "CLAUDE.md"), "Claude Code");

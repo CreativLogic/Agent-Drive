@@ -5,6 +5,7 @@ import {
   fmtIndex, fmtFull, brief, stats, normProject, stripPrivate,
 } from "./core.mjs";
 import { timeline } from "./capture.mjs";
+import { setupStatus, setupData } from "./setup.mjs";
 
 const typeProp = { type: "string", enum: TYPES };
 const kindProp = { type: "string", enum: KINDS, description: "Kind of work: bugfix, feature, decision, discovery, refactor or change." };
@@ -85,6 +86,11 @@ export const TOOLS = [
     description: "Counts by device, agent, type and project, plus sync status.",
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "memory_setup",
+    description: "Choose the synced folder that holds memory on this device. Without data_dir it shows the current folder and the cloud folders found (Google Drive, OneDrive, Dropbox, iCloud). With data_dir it saves that choice and copies any local-only memory into it. Only call with data_dir after the user picks a folder.",
+    inputSchema: { type: "object", properties: { data_dir: { type: "string", description: "Folder to keep memory in, inside a synced cloud folder." } } },
+  },
 ];
 
 const queuedNote = ev => (ev?.status === "queued" || ev === "queued" ? " Sync folder unavailable: saved locally and queued; it syncs automatically." : "");
@@ -135,6 +141,8 @@ export function callTool(name, a = {}) {
       return brief({ project: a.project, limit: a.limit || 25 });
     case "memory_stats":
       return JSON.stringify(stats(), null, 2);
+    case "memory_setup":
+      return a.data_dir ? setupData(a.data_dir) : setupStatus();
     default:
       throw new Error(`unknown tool ${name}`);
   }

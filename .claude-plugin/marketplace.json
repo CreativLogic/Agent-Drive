@@ -1,0 +1,22 @@
+{
+  "name": "agent-drive",
+  "owner": {
+    "name": "CreativLogic",
+    "url": "https://github.com/CreativLogic"
+  },
+  "metadata": {
+    "description": "Agent Drive: cross-device, cross-agent memory for Claude Code and Codex.",
+    "version": "1.2.0"
+  },
+  "plugins": [
+    {
+      "name": "agent-drive",
+      "source": "./",
+      "description": "Persistent memory for Claude Code that follows you to every device. Captures sessions, summarizes them, and stores memory in the cloud folder you already sync (Google Drive, OneDrive, Dropbox, iCloud). Shared with Codex and any MCP agent.",
+      "version": "1.2.0",
+      "category": "productivity",
+      "homepage": "https://github.com/CreativLogic/Agent-Drive",
+      "license": "MIT"
+    }
+  ]
+}

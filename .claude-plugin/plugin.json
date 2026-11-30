@@ -1,0 +1,34 @@
+{
+  "name": "agent-drive",
+  "version": "1.2.0",
+  "description": "Persistent memory for Claude Code that follows you to every device. Captures sessions, summarizes them, and stores memory in the cloud folder you already sync (Google Drive, OneDrive, Dropbox, iCloud). Shared with Codex and any MCP agent.",
+  "author": {
+    "name": "CreativLogic",
+    "url": "https://github.com/CreativLogic"
+  },
+  "homepage": "https://github.com/CreativLogic/Agent-Drive",
+  "repository": "https://github.com/CreativLogic/Agent-Drive",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "persistent-memory",
+    "cross-device",
+    "google-drive",
+    "codex",
+    "mcp",
+    "claude-mem"
+  ],
+  "mcpServers": {
+    "agent-drive": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/server/memory.mjs",
+        "mcp"
+      ],
+      "env": {
+        "AGENT_MEMORY_CLIENT": "claude",
+        "CLAUDE_PLUGIN_ROOT": "${CLAUDE_PLUGIN_ROOT}"
+      }
+    }
+  }
+}

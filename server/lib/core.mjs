@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, "..", "..");
 export const SERVER_ENTRY = path.join(ROOT, "server", "memory.mjs");
-export const VERSION = "1.1.0";
+export const VERSION = "1.2.0";
 
 const clean = s => String(s || "").toLowerCase().replace(/[^a-z0-9-]/g, "") || "unknown";
 
@@ -28,14 +28,30 @@ const LOCAL_DIR = process.env.AGENT_DRIVE_HOME || path.join(os.homedir(), ".agen
 let fileCfg = {};
 try { fileCfg = JSON.parse(fs.readFileSync(path.join(LOCAL_DIR, "config.json"), "utf8")); } catch { /* optional */ }
 
-// Data folder precedence: AGENT_MEMORY_DIR env, ~/.agent-drive/config.json "dataDir", then <repo>/data.
+// Installed as a Claude Code plugin, the code lives in a plugin cache that is replaced on every
+// update, so memory must never default to <repo>/data there.
+export const IS_PLUGIN = (!!process.env.CLAUDE_PLUGIN_ROOT && path.resolve(process.env.CLAUDE_PLUGIN_ROOT) === ROOT)
+  || /[\\/]plugins[\\/](cache|marketplaces)[\\/]/.test(ROOT);
+export const CONFIG_FILE = path.join(LOCAL_DIR, "config.json");
+// Local-only fallback for plugin installs that have not picked a synced folder yet (/agent-drive:setup).
+export const LOCAL_DATA_DIR = path.join(LOCAL_DIR, "data");
+
+// Data folder precedence: AGENT_MEMORY_DIR env, ~/.agent-drive/config.json "dataDir",
+// then <repo>/data (git clone) or ~/.agent-drive/data (plugin install, local only until setup).
+const defaultDataDir = () => {
+  if (!IS_PLUGIN) return path.join(ROOT, "data");
+  try { fs.mkdirSync(LOCAL_DATA_DIR, { recursive: true }); } catch {}
+  return LOCAL_DATA_DIR;
+};
 export const cfg = {
-  dataDir: process.env.AGENT_MEMORY_DIR || fileCfg.dataDir || path.join(ROOT, "data"),
+  dataDir: process.env.AGENT_MEMORY_DIR || fileCfg.dataDir || defaultDataDir(),
   localDir: LOCAL_DIR,
   device: clean(process.env.AGENT_MEMORY_DEVICE || os.hostname()),
   client: clean(process.env.AGENT_MEMORY_CLIENT || "unknown"),
 };
 export function setClient(c) { if (c) cfg.client = clean(c); }
+// True when memory only lives on this device (plugin install with no synced folder chosen yet).
+export const isLocalOnly = () => path.resolve(cfg.dataDir) === path.resolve(LOCAL_DATA_DIR);
 
 export const TYPES = ["fact", "decision", "preference", "project", "lesson", "reference", "session", "todo"];
 // What kind of work a session or memory came from (set by the summarizer, optional on manual saves).
@@ -407,6 +423,7 @@ export function brief({ project, limit = 25, sessions = 3 }) {
   const online = syncAvailable();
   const pending = pendingCount();
   const head = [`# Agent Drive memory (${all.length} memories across your devices${proj ? `, project: ${proj}` : ""})`];
+  if (isLocalOnly()) head.push("Memory is stored on this device only. Run /agent-drive:setup to sync it across devices through Google Drive, OneDrive, Dropbox or iCloud.");
   if (!online) head.push(`Sync folder unavailable: showing the local copy${pending ? `, ${pending} change(s) queued` : ""}. Changes sync when it is back.`);
 
   const recentSessions = all.filter(m => m.type === "session" && (!proj || m.project === proj)).sort(byUpdatedDesc).slice(0, sessions);
@@ -444,7 +461,7 @@ export function stats() {
   const all = loadMemories();
   const count = key => all.reduce((o, m) => ((o[m[key] || "global"] = (o[m[key] || "global"] || 0) + 1), o), {});
   return {
-    version: VERSION, dataDir: cfg.dataDir, localDir: cfg.localDir, syncAvailable: syncAvailable(),
+    version: VERSION, dataDir: cfg.dataDir, localDir: cfg.localDir, syncAvailable: syncAvailable(), localOnly: isLocalOnly(), plugin: IS_PLUGIN,
     pendingQueued: pendingCount(), writer: writerFile(),
     total: all.length, active: all.filter(m => !m.archived).length,
     byDevice: count("device"), byClient: count("client"), byType: count("type"), byProject: count("project"),

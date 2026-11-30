@@ -14,6 +14,7 @@
 //   node memory.mjs viewer [--port 37778]
 //   node memory.mjs export [file]                one-file backup of everything
 //   node memory.mjs flush                        push queued offline changes now
+//   node memory.mjs setup [folder]               show cloud folders found, or keep memory in <folder>
 //   node memory.mjs doctor                       check setup and sync status
 
 import fs from "node:fs";
@@ -78,6 +79,7 @@ try {
       console.log(`exported ${events.length} events to ${file}`);
       break;
     }
+    case "setup": { const { setupStatus, setupData } = await import("./lib/setup.mjs"); console.log(rest.length ? setupData(rest.join(" ")) : setupStatus()); break; }
     case "stats": console.log(JSON.stringify(stats(), null, 2)); break;
     case "doctor": {
       const s = stats();
@@ -85,7 +87,8 @@ try {
       const pendingSessions = Object.values(readState().sessions || {}).filter(x => x.count > (x.summarized || 0)).length;
       console.log([
         `Agent Drive ${s.version}`,
-        `data folder:     ${s.dataDir} ${syncAvailable() ? "(ok)" : "(NOT AVAILABLE: is your sync app running and the folder created?)"}`,
+        `data folder:     ${s.dataDir} ${s.localOnly ? "(this device only: run setup to sync across devices)" : syncAvailable() ? "(ok)" : "(NOT AVAILABLE: is your sync app running and the folder created?)"}`,
+        `installed as:    ${s.plugin ? "Claude Code plugin" : "git clone + install.mjs"}`,
         `local folder:    ${s.localDir}`,
         `this writer:     ${s.writer}`,
         `memories:        ${s.active} active / ${s.total} total, from ${Object.keys(s.byDevice).length} device(s)`,
@@ -96,7 +99,7 @@ try {
       break;
     }
     default:
-      console.error("modes: mcp | hook <Event> | context | search | add | sessions | timeline | summarize | viewer | export | flush | stats | doctor");
+      console.error("modes: mcp | hook <Event> | context | search | add | sessions | timeline | summarize | viewer | export | flush | setup | stats | doctor");
       process.exit(2);
   }
 } catch (e) {

@@ -15,7 +15,36 @@ It's like [claude-mem](https://github.com/thedotmack/claude-mem), but with these
 
 ---
 
-## Quick start (Claude Code + Codex)
+## Quick start: Claude Code plugin (fastest)
+
+In Claude Code:
+
+```
+/plugin marketplace add CreativLogic/Agent-Drive
+/plugin install agent-drive@agent-drive
+```
+
+On Claude Code 2.1.275 or later you can do it in one step: `/plugin install agent-drive --marketplace CreativLogic/Agent-Drive`.
+
+Then restart Claude Code and run:
+
+```
+/agent-drive:setup
+```
+
+It finds your Google Drive, OneDrive, Dropbox or iCloud folder and asks which one to use. Choose the same folder on every device. Until you do, memory works but stays on this device only, and the session brief reminds you.
+
+The plugin gives you the MCP tools, every capture hook, a memory skill, and two commands: `/agent-drive:setup` and `/agent-drive:status`. Updates arrive through `/plugin update`.
+
+**Add Codex to the same memory:** run the installer from the plugin folder for Codex only, pointed at the folder you chose:
+
+```bash
+node ~/.claude/plugins/cache/agent-drive/agent-drive/<version>/install.mjs --agents codex --data "<your Agent-Drive-memory folder>"
+```
+
+Or clone the repo as below and run `node install.mjs --agents codex`. If the plugin is enabled, the installer leaves Claude Code alone so nothing is captured twice.
+
+## Quick start: git clone (Claude Code + Codex)
 
 1. **Put the repo in your synced folder.**
 
@@ -95,6 +124,7 @@ Wrap text in `<private>...</private>` in a prompt, a file you pass to a tool, or
 | `memory_archive` | Hide a wrong memory (restore anytime) |
 | `memory_context` | The session-start brief, on demand |
 | `memory_stats` | Counts and sync status |
+| `memory_setup` | Show or choose the synced memory folder |
 
 Search uses progressive disclosure, like claude-mem: an index first, full text on request, so it costs few tokens. Each index line ends with `~N tok`, the rough cost of fetching it with `memory_get`, so the agent can pick what is worth reading:
 
@@ -165,7 +195,7 @@ Agent-Drive/data/
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `AGENT_MEMORY_DIR` | `<repo>/data` or `config.json` | Synced memory folder |
+| `AGENT_MEMORY_DIR` | `config.json`, else `<repo>/data` (clone) or `~/.agent-drive/data` (plugin, until setup) | Synced memory folder |
 | `AGENT_DRIVE_HOME` | `~/.agent-drive` | Local mirror, outbox and state |
 | `AGENT_MEMORY_DEVICE` | hostname | Device name in file names |
 | `AGENT_MEMORY_CLIENT` | set by the installer | Agent name in file names |
@@ -187,10 +217,14 @@ node server/memory.mjs sessions
 node server/memory.mjs timeline <session-id>
 node server/memory.mjs export backup.jsonl
 node server/memory.mjs flush                          # push queued offline writes now
+node server/memory.mjs setup                          # list cloud folders found on this device
+node server/memory.mjs setup "G:My DriveAgent-Drive-memory"   # keep memory there
 node server/memory.mjs doctor
 ```
 
 ## Uninstall
+
+Plugin: `/plugin uninstall agent-drive@agent-drive`. Git clone:
 
 ```bash
 node install.mjs --uninstall
@@ -204,7 +238,7 @@ This removes Agent Drive from every agent config and leaves your memory files al
 node --test
 ```
 
-The tests cover the MCP protocol, capture and redaction, private tags, summaries with concepts, files and kinds, file-aware recall, the installer, offline queueing, mirror reads, multi-device sync and torn-line recovery. Pull requests are welcome.
+The tests cover the MCP protocol, capture and redaction, private tags, summaries with concepts, files and kinds, file-aware recall, the installer, the plugin manifests and hooks, folder setup, offline queueing, mirror reads, multi-device sync and torn-line recovery. Pull requests are welcome.
 
 ## License
 
