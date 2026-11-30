@@ -20,8 +20,8 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import { cfg, setClient, stats, brief, flushOutbox, pendingCount, readEvents, readState, syncAvailable } from "./lib/core.mjs";
 import { runHook, summarize, timeline } from "./lib/capture.mjs";
-import { runMcp, callTool } from "./lib/mcp.mjs";
-import { runViewer } from "./lib/viewer.mjs";
+// The MCP server and viewer load on demand, so hooks (which run on every tool call) read fewer files.
+const callTool = async (...a) => (await import("./lib/mcp.mjs")).callTool(...a);
 
 function opt(args, flag) {
   const i = args.indexOf(flag);
@@ -49,7 +49,7 @@ if (client) setClient(client);
 
 try {
   switch (mode) {
-    case "mcp": runMcp(); break;
+    case "mcp": (await import("./lib/mcp.mjs")).runMcp(); break;
     case "hook":
     case "hook-session-start": {
       // Hooks must never break or slow down the agent: every failure exits 0 silently.
@@ -60,16 +60,16 @@ try {
       process.exit(0);
     }
     case "context": console.log(brief({ project: opt(rest, "--project") ?? process.cwd() })); break;
-    case "search": { const project = opt(rest, "--project"), kind = opt(rest, "--kind"); console.log(callTool("memory_search", { query: rest.join(" "), project, kind })); break; }
+    case "search": { const project = opt(rest, "--project"), kind = opt(rest, "--kind"); console.log(await callTool("memory_search", { query: rest.join(" "), project, kind })); break; }
     case "add": {
       const type = opt(rest, "--type"), project = opt(rest, "--project"), tags = opt(rest, "--tags");
-      console.log(callTool("memory_save", { text: rest.join(" "), type, project, tags: tags ? tags.split(",") : [] }));
+      console.log(await callTool("memory_save", { text: rest.join(" "), type, project, tags: tags ? tags.split(",") : [] }));
       break;
     }
-    case "sessions": console.log(callTool("memory_sessions", { project: opt(rest, "--project"), limit: 10 })); break;
+    case "sessions": console.log(await callTool("memory_sessions", { project: opt(rest, "--project"), limit: 10 })); break;
     case "timeline": console.log(timeline({ session: rest[0], limit: 500 })); break;
     case "summarize": console.log(summarize(rest[0], client || cfg.client)); break;
-    case "viewer": runViewer(Number(opt(rest, "--port") || 37778)); break;
+    case "viewer": (await import("./lib/viewer.mjs")).runViewer(Number(opt(rest, "--port") || 37778)); break;
     case "flush": console.log(`flushed ${flushOutbox()} queued event(s); ${pendingCount()} still queued`); break;
     case "export": {
       const file = rest[0] || `agent-drive-export-${new Date().toISOString().slice(0, 10)}.jsonl`;
